@@ -1,0 +1,112 @@
+
+---
+title: "NYPD Shooting Incident Analysis"
+date: "`r Sys.Date()`"
+output:
+  html_document:
+    df_print: paged
+  pdf_document: default
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE, warning = FALSE, message = FALSE)
+```
+
+# Introduction
+
+This report analyzes NYPD shooting incidents using publicly available data from NYC Open Data. The goal is to explore trends, visualize patterns, build a basic predictive model, and identify potential biases.
+
+# Load Required Libraries
+
+```{r libraries}
+library(tidyverse)
+library(lubridate)
+library(ggplot2)
+library(caret)
+library(scales)
+```
+
+# Data Import
+
+```{r import-data}
+url <- "https://data.cityofnewyork.us/api/views/833y-fsy8/rows.csv?accessType=DOWNLOAD"
+shootings <- read_csv(url)
+head(shootings)
+glimpse(shootings)
+```
+
+# Data Cleaning and Tidying
+
+```{r tidy-data}
+shootings <- shootings %>%
+  # Replace NAs in character columns with "Unknown"
+  mutate(across(where(is.character), ~replace_na(.x, "Unknown"))) %>%
+  # Convert occurrence date to proper Date format
+  mutate(
+    OCCUR_DATE = mdy(OCCUR_DATE)
+  ) %>%
+  # Extract year and month from occurrence date
+  mutate(
+    Year = year(OCCUR_DATE),
+    Month = month(OCCUR_DATE, label = TRUE)
+  )
+```
+
+# Visualizations
+
+```{r viz1}
+shootings %>%
+  group_by(Year) %>%
+  summarise(Incidents = n()) %>%
+  ggplot(aes(x = Year, y = Incidents)) +
+  geom_line(color = "steelblue", size = 1.2) +
+  geom_point(color = "red") +
+  scale_y_continuous(labels = scales::comma) +
+  labs(title = "NYPD Shooting Incidents Over Years", y = "Number of Incidents", x = "Year") +
+  theme_minimal()
+```
+
+```{r viz2}
+shootings %>%
+  filter(BORO != "Unknown") %>%
+  group_by(BORO) %>%
+  summarise(Incidents = n()) %>%
+  ggplot(aes(x = reorder(BORO, -Incidents), y = Incidents, fill = BORO)) +
+  geom_col(show.legend = FALSE) +
+  scale_y_continuous(labels = scales::comma) +
+  labs(title = "Shooting Incidents by Borough", y = "Number of Incidents", x = "Borough") +
+  theme_minimal()
+```
+
+# Modeling
+
+```{r modeling}
+# Filter out unknown boroughs
+shootings_model <- shootings %>%
+  filter(BORO != "Unknown") %>%
+  mutate(BORO = factor(BORO))
+
+set.seed(123)
+train_index <- createDataPartition(shootings_model$BORO, p = 0.7, list = FALSE)
+train_data <- shootings_model[train_index, ]
+test_data <- shootings_model[-train_index, ]
+
+# Fit a multinomial logistic regression
+library(nnet)
+model <- multinom(BORO ~ Year + Month, data = train_data)
+summary(model)
+
+# Predictions
+test_data$pred_class <- predict(model, newdata = test_data)
+conf_matrix <- table(Predicted = test_data$pred_class, Actual = test_data$BORO)
+conf_matrix
+accuracy <- sum(diag(conf_matrix)) / sum(conf_matrix)
+accuracy
+```
+
+# Bias and Limitations
+
+- Reporting bias: Not all incidents may be reported.
+- Geographic bias: Borough representation may vary.
+- Missing data: Unknown values may bias the analysis.
+- Temporal changes in reporting and policy.
